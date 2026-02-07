@@ -20,3 +20,7 @@ uv run pytest tests/ -v -s
 | `tests/conftest.py` | Pytest fixtures: agent subprocess lifecycle and conversation runner |
 | `tests/test_reverb.py` | Test: response quality under clean vs reverberant conditions |
 | `proposal.md` | Test strategy proposal |
+
+## AI Use
+
+I used OpenAI codex to write parts of this codebase.
