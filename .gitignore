@@ -11,3 +11,5 @@ wheels/
 .env
 outputs/
 user_input.wav
+.cache/
+.pytest_cache/
