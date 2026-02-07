@@ -42,14 +42,12 @@ class ConversationResult:
     def response_latency_s(self) -> Optional[float]:
         """Seconds from end of user audio publish to first agent speech.
 
-        Returns None if the agent never spoke. Clamped to 0.0 because the
-        realtime model may start responding before we finish publishing
-        (streaming input).
+        Returns None if the agent never spoke.
         """
         starts = [e.t for e in self.events if e.event == "start"]
         if not starts:
             return None
-        return max(0.0, starts[0] - self.user_publish_end_t)
+        return starts[0] - self.user_publish_end_t
 
     @property
     def agent_spoke(self) -> bool:
@@ -70,9 +68,13 @@ def load_wav_48k_i16(path: str | Path) -> np.ndarray:
     return (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16)
 
 
-async def publish_audio(source: rtc.AudioSource, pcm_i16: np.ndarray) -> None:
-    """Publish int16 PCM frames to a LiveKit audio source, then send a
-    0.5 s silence tail so the agent's VAD can detect end-of-turn."""
+async def publish_audio(source: rtc.AudioSource, pcm_i16: np.ndarray) -> float:
+    """Publish int16 PCM frames to a LiveKit audio source.
+
+    Returns wall-clock time when user speech ends, before synthetic
+    silence tail is sent for VAD turn-finalization.
+    """
+    user_audio_end_wall: float | None = None
     for buf in (pcm_i16, np.zeros(SAMPLE_RATE // 2, dtype=np.int16)):
         i = 0
         while i < len(buf):
@@ -88,6 +90,12 @@ async def publish_audio(source: rtc.AudioSource, pcm_i16: np.ndarray) -> None:
                     samples_per_channel=SAMPLES_PER_FRAME,
                 )
             )
+        if user_audio_end_wall is None:
+            user_audio_end_wall = time.perf_counter()
+
+    if user_audio_end_wall is None:
+        user_audio_end_wall = time.perf_counter()
+    return user_audio_end_wall
 
 
 def _rms_i16(x: np.ndarray) -> float:

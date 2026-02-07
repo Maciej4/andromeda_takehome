@@ -51,6 +51,22 @@ def _make_token(identity: str, room_name: str) -> str:
     )
 
 
+def _assert_agent_still_running(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        raise AssertionError(f"Agent exited early (code {proc.returncode}).")
+
+
+async def _wait_for_participant(
+    room: rtc.Room, identity: str, timeout_s: float = 20.0
+) -> None:
+    deadline = time.perf_counter() + timeout_s
+    while time.perf_counter() < deadline:
+        if room.remote_participants.get(identity):
+            return
+        await asyncio.sleep(0.05)
+    raise RuntimeError(f"Timed out waiting for participant {identity!r}")
+
+
 @pytest.fixture
 def room_name():
     """Unique room name per test to ensure a fresh agent context."""
@@ -73,14 +89,12 @@ def agent_process(room_name):
     proc = subprocess.Popen(
         [sys.executable, str(PROJECT_ROOT / "abi_agent.py")],
         env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdout=None,
+        stderr=None,
     )
-    time.sleep(8)
-    assert proc.poll() is None, (
-        f"Agent exited early (code {proc.returncode}).\n"
-        f"stderr: {proc.stderr.read().decode() if proc.stderr else ''}"
-    )
+    # Give the process a short window to crash fast on invalid config.
+    time.sleep(0.5)
+    _assert_agent_still_running(proc)
     yield proc
     proc.send_signal(signal.SIGTERM)
     try:
@@ -111,11 +125,13 @@ async def run_conversation(agent_process, room_name, output_dir):
 
         t0 = time.perf_counter()
         events: list[SpeechEvent] = []
+        recorder: asyncio.Task | None = None
 
         try:
             await room.connect(
                 os.environ["LIVEKIT_URL"], token, rtc.RoomOptions(auto_subscribe=True)
             )
+            await _wait_for_participant(room, "agent")
             await room.local_participant.publish_track(
                 local_track,
                 rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE),
@@ -123,11 +139,10 @@ async def run_conversation(agent_process, room_name, output_dir):
 
             recorder = asyncio.create_task(record_agent_audio(room, t0, events))
 
-            await publish_audio(source, pcm_user)
-            user_end_t = time.perf_counter() - t0
+            user_end_wall = await publish_audio(source, pcm_user)
+            user_end_t = user_end_wall - t0
 
             # Wait for agent to finish speaking
-            user_end_wall = time.perf_counter()
             while True:
                 await asyncio.sleep(0.05)
                 now = time.perf_counter()
@@ -144,11 +159,9 @@ async def run_conversation(agent_process, room_name, output_dir):
             await room.disconnect()
 
         # Collect recorded audio
-        agent_pcm, agent_sr = np.zeros(0, dtype=np.int16), SAMPLE_RATE
-        try:
-            agent_pcm, agent_sr = await recorder
-        except Exception:
-            pass
+        if recorder is None:
+            raise RuntimeError("Agent recorder task was not started")
+        agent_pcm, agent_sr = await recorder
 
         # Resample agent audio to 48 kHz if needed
         if agent_sr != SAMPLE_RATE and agent_pcm.size > 0:
@@ -162,10 +175,10 @@ async def run_conversation(agent_process, room_name, output_dir):
         cond_dir.mkdir(parents=True, exist_ok=True)
         user_wav = cond_dir / "user.wav"
         agent_wav = cond_dir / "agent.wav"
-        room_wav = cond_dir / "room.wav"
+        input_wav = cond_dir / "input.wav"
         sf.write(str(user_wav), pcm_user, SAMPLE_RATE, subtype="PCM_16")
         sf.write(str(agent_wav), agent_pcm, SAMPLE_RATE, subtype="PCM_16")
-        shutil.copy2(str(wav_path), str(room_wav))
+        shutil.copy2(str(wav_path), str(input_wav))
 
         # Transcribe both sides
         user_text = transcribe(user_wav)
