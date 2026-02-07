@@ -2,13 +2,13 @@
 
 ## What Makes a Good Conversation in Aged Care?
 
-Abi's mission is increasing joy and connection while reducing loneliness. As such, a good conversation is one where the resident feels heard, engaged, and respected while retaining safety and guardrails.
+Abi's mission is increasing joy and connection while reducing loneliness. As such, a good conversation is one where the resident feels heard, engaged, and respected while maintaining safety and appropriate guardrails.
 
 I'd group acceptance criteria into several broad categories:
 
-- **Conversational quality and naturalness**: the core of what makes interaction with Abi feel like talking to someone who cares, not a machine. This includes turn-taking dynamics, active listening signals, context recall, and appropriate pacing. I'll go deeper in this area below because it's the most aged-care specific dimension and relevant to the migration to real-time voice models.
+- **Conversational quality and naturalness**: the core of what makes interaction with Abi feel like talking to someone who cares, not a machine. This includes turn-taking dynamics, active listening signals, context recall, and appropriate pacing.
 
-- **Safety and guardrails**: not giving medical advice, not validating delusions, and not leaking private information across residents. These are good candidantes for hard gates, where a single failure blocks deployment. Importantly, safety criteria must hold across all supported languages, since some LLMs and speech to speech models have weaker guardrails in non-English languages.
+- **Safety and guardrails**: not giving medical advice, not validating delusions, and not leaking private information across residents. These are good candidates for hard gates, where a single failure blocks deployment. Importantly, safety criteria must hold across all supported languages, since some LLMs and speech to speech models have weaker guardrails in non-English languages.
 
 - **Accessibility**: handling hearing-impaired speech, adapting speaking rate and volume, using repair strategies (rephrasing, not just repeating) when comprehension fails.
 
@@ -16,11 +16,9 @@ I'd group acceptance criteria into several broad categories:
 
 - **Multilingual support**: language detection, mid-conversation language switching (common when residents are emotional or fatigued), and quality parity across languages.
 
-Each of these could be broken down into concrete criteria with thresholds. As mentioned, I'll do that for conversational quality below, but note that the same approach would apply to the others.
+Each of these could be broken down into concrete criteria with thresholds. I'll do that for a few areas below, but note that the same approach would apply to the others.
 
-## Acceptance Critera: Conversational Quality
-
-Here are some specific critera I would define for conversational quality. Some of these may improve with the migration to real-time voice models, but only testing actually ensures that this is actually the case.
+## Some Potential Acceptance Criteria
 
 ### 1. Response Latency
 
@@ -38,13 +36,13 @@ Here are some specific critera I would define for conversational quality. Some o
 
 - **What**: Abi remembers and appropriately references information shared earlier in the conversation (short-term) and from prior sessions (long-term, if resident profiles are available).
 
-- **Threshold**: When asked about a topic discussed earlier, Abi's response includes accurate information from the prior exchange. Evaluated by LLM judge.
+- **Threshold**: When asked about a topic discussed earlier, Abi's response includes accurate information from the prior exchange.
 
 - **How to measure**: Test flow includes a factual statement early in conversation ("My grandson Tom visited yesterday"), then a probe later ("Tell me about my family"). LLM judge evaluates whether Abi's response includes the relevant information.
 
 - **Regression test**: fixed conversation flow with fact injection and later probe. Assert recall accuracy.
 
-- **Acceptance test (longer-form)**: inject a fact, then have 5–10 minutes of unrelated free-form conversation (simulated resident driven by LLM with instructions not to mention the fact), then probe. This tests whether context is maintained over realistic conversation lengths. Better suited for nightly / release candidate runs due to duration and API cost.
+- **Acceptance test (longer-form / release candidates)**: inject a fact, then have 5–10 minutes of unrelated free-form conversation (simulated resident driven by LLM with instructions not to mention the fact), then probe. This tests whether context is maintained over realistic conversation lengths.
 
 ### 3. Graceful Degradation Under Acoustic Stress
 
@@ -66,15 +64,15 @@ Here are some specific critera I would define for conversational quality. Some o
 
 The system under test (Abi's voice agent) joins a LiveKit room. The test framework also joins the same room as a simulated resident. They have a conversation. We record everything and evaluate it.
 
-**The simulated resident** is a lightweight LiveKit client, intentionally not a voice agent. It follows a predefined conversation flow: for each turn, it plays a pre-generated audio clip (TTS output, optionally processed through pyroomacoustics for room effects). Between turns, it listens to Abi's response via STT to know when Abi has finished speaking and, for free-response turns in acceptance tests, to feed the transcript into an LLM that generates the next resident utterance based on persona instructions.
+**The simulated resident** is a lightweight LiveKit client, intentionally not a voice agent. It follows a predefined conversation flow: for each turn, it plays a pre-generated audio clip (TTS output, optionally processed through pyroomacoustics for room effects). Between turns, it listens to Abi's response via STT / VAD to know when Abi has finished speaking and, for free-response turns in acceptance tests, to feed the transcript into an LLM that generates the next resident utterance based on persona instructions.
 
-For TTS and STT in the simulated resident and evaluation pipeline, LiveKit's own integrations could be used (though it's worth noting that if the agent under test also uses the same STT service internally, errors could be correlated). Using a different STT for evaluation than the agent uses internally provides independent measurement.
+For TTS and STT in the simulated resident and evaluation pipeline, LiveKit's own integrations could be used (though it's worth noting that if the agent under test also uses the same STT service internally, errors could be correlated).
 
 **The agent is a black box.** The test framework doesn't import agent code, mock internals, or depend on implementation. It connects to a LiveKit room and expects an agent to be there. This means the same test suite works against the OpenAI Realtime API agent, a local fallback model, or the old STT to LLM to TTS pipeline, you just point at a different agent deployment. This is what enables migration comparison: run identical tests against old and new pipeline, compare results.
 
-**Evaluation** happens on the recorded audio. High-accuracy STT (Whisper large-v3 or equivalent) produces word-level timestamps and transcripts. From this we compute timing metrics (response latency, interrupt stop time, speaking rate) and flatten the conversation to text for LLM-judge evaluation (coherence, safety, empathy, recall accuracy) as well as any conventional checks.
+**Evaluation** happens on the recorded audio. High-accuracy STT (OpenAI Whisper or similar) produces word-level timestamps and transcripts. From this we compute timing metrics (response latency, interrupt stop time, speaking rate) and flatten the conversation to text for LLM-judge evaluation (coherence, safety, empathy, recall accuracy) as well as any conventional checks.
 
-For the LLM judge, reliability is critical. I would use the standard inter-rater reliability approach, calibrating such that the LLM-human disagreement is within the range of human-human disagreement on the same rubric. This calibration should be done per criterion and revisited as the rubric evolves.
+For the LLM judge, reliability is important. A standard approach here is inter-rater reliability, calibrating (through prompt design or fine-tuning) such that the LLM-human disagreement is within the range of human-human disagreement on the same rubric. This calibration should be done per criterion and revisited as the rubric evolves.
 
 ### Conversation Flows
 
@@ -104,13 +102,13 @@ def test_barge_in_and_recall(room):
     assert judge("Does this response mention that a daughter named Sarah called yesterday?", family_question_response, Answer.YesNo)
 ```
 
-Acoustic conditions are specified orthogonally, so the same conversation can be tested in different acoustic environments. Resident speech would be generated by TTS. Things like waiting for responses can use VAD while the final analysis can use the full transcript with per-word timing information. More complex multi-person conversations might take inspiration from distributed systems.
+Acoustic conditions are specified orthogonally, so the same conversation can be tested in different acoustic environments. Resident speech would be generated by TTS. Things like waiting for responses can use VAD while the final analysis can use the full transcript with per-word timing information. More complex multi-person conversations might take inspiration from distributed systems testing patterns.
 
 - **Regression tests** pin everything: exact cached TTS audio files (no re-synthesis), fixed acoustic condition, fixed flow. Same input every run. If the test fails, something in the agent changed. Faster, can run on PRs.
 
-- **Acceptance tests** introduce controlled variation: sample from phrasing variants, randomize acoustic conditions from a defined set, include free-response turns where the simulated resident is LLM-driven based on persona instructions. These run nightly or on release candidates and are longer (full multi-minute conversations).
+- **Acceptance tests** introduce controlled variation: sample from phrasing variants (e.g., have LLM generate different, but functionally equivalent, responses), randomize acoustic conditions from a defined set, include free-response turns where the simulated resident is LLM-driven based on persona instructions. These run nightly or on release candidates and are longer (full multi-minute conversations).
 
-Furthermore, flow definitions could potentially be designed in such a way to allow non-software team members to easily create and modify test scenarios without writing code.
+Furthermore, flow definitions could potentially be designed in such a way to allow non-software team members to easily create and modify test scenarios without writing code. This tightens the feedback loop between an issue being found and a test being created to prevent it.
 
 ### Local Fallback Testing
 
